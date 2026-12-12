@@ -16,7 +16,7 @@ namespace GK2.CityShopMarkers
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pl.mapshops.gk2";
-        public const string Version = "0.1.0";
+        public const string Version = "0.1.1";
         private const string GameHash = "7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4";
         private static Plugin instance;
         private Harmony harmony;
@@ -78,7 +78,7 @@ namespace GK2.CityShopMarkers
             }
             catch (Exception ex)
             {
-                if (harmony != null) harmony.UnpatchAll(Guid);
+                if (harmony != null) harmony.UnpatchSelf();
                 instance = null;
                 Logger.LogError("City Shop Markers NIEAKTYWNY: " + ex);
             }
@@ -353,7 +353,7 @@ namespace GK2.CityShopMarkers
         {
             if (instance != this) return;
             instance = null;
-            if (harmony != null) harmony.UnpatchAll(Guid);
+            if (harmony != null) harmony.UnpatchSelf();
             Clear();
             foreach (Sprite s in generated.Values) if (s != null) Destroy(s);
             foreach (Texture2D t in textures) if (t != null) Destroy(t);

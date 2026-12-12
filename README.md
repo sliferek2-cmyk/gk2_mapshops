@@ -1,4 +1,4 @@
-# GK2 City Shop Markers 0.1.0 (wersja testowa)
+# GK2 City Shop Markers 0.1.1 (wersja testowa)
 
 Małe ikony odbudowanych sklepów na oryginalnej dużej mapie Graveyard Keeper 2. Ryby i aptekarz mają własne symbole; pozostałe punkty używają ikon budynków z gry (lub symbolu sklepu, gdy grafika nie jest dostępna). Pod kursorem: nazwa z lokalizacji gry i poziom budynku. Ikony nie przechwytują kliknięć ani przeciągania mapy.
 
@@ -17,3 +17,7 @@ Konfiguracja BepInEx/config/pl.mapshops.gk2.cfg: Wlaczony, Rozmiar (12–64), Po
 Analiza statyczna dostarczonego Assembly-CSharp.dll: MapPageWidget.Redraw/UpdatePlayerPos, GUIElements.WorldMin/WorldMax, WorldData.gameSceneDataList, GameSceneData.wgoDataList, WgoData.TownBuildingWgoComponent/Position, TownBuildingWgoComponent.IsActive/TierIndex/TownBuildingDef, TownBuildingDef.vendorId/iconId, TownSystem.CreateTownBuildingOnWgo. Projekcja X/Z odpowiada kodowi znacznika gracza. Wykrywanie typów i wybór symboli zależą od danych balansu/lokalizacji, których nie było w przesłanej bibliotece.
 
 Nie kompilowano z pełnym zestawem bibliotek Unity/BepInEx i nie uruchomiono gry. To prototyp do weryfikacji na kopii zapisu. Sprawdź build.log oraz BepInEx/LogOutput.log. Na mapie sprawdź ryby, aptekarza, inne sklepy, nowe i niewybudowane parcele, zmiany poziomu, ponowne otwieranie mapy, brak duplikatów, zgodność pozycji, przewijanie, zmianę rozmiaru okna i zgodność z pozostałymi modami. W razie błędu wyłącz mod w konfiguracji i zachowaj log. Nie instaluj równocześnie innego moda dodającego te same znaczniki bez testu konfliktów.
+
+### 0.1.1
+
+Poprawka na podstawie rzeczywistego build.log z instalacji 0.1.0: zamieniono oba wywołania Harmony.UnpatchAll(Guid) na UnpatchSelf() (CS0619), dodano odwołanie do UnityEngine.UIModule.dll oraz sprawdzenie obecności pliku (CS0012, CS1070). Nie zmieniono bramki SHA-256 ani logiki znaczników. Ponowna kompilacja i test w grze na Windows nadal wymagane.
