@@ -1,4 +1,4 @@
-# GK2 City Shop Markers 0.1.2 (wersja testowa)
+# GK2 City Shop Markers 0.1.3 (wersja testowa)
 
 Małe ikony odbudowanych sklepów na oryginalnej dużej mapie Graveyard Keeper 2. Własne kolorowe piktogramy pixel art (16×16, przezroczyste tło, ciemny kontur sylwetki), np. ryba, apteczka, mikstura, chleb, kufel, kowadło, koszula, klejnot, pierścień, krzesło, marchew. Nieznany rodzaj ma neutralny symbol stoiska. Pod kursorem: nazwa z lokalizacji gry i poziom budynku. Ikony nie przechwytują kliknięć ani przeciągania mapy.
 
@@ -27,3 +27,30 @@ Poprawka na podstawie rzeczywistego build.log z instalacji 0.1.0: zamieniono oba
 Użytkownik potwierdził wyświetlanie znaczników w 0.1.1. W 0.1.2 nie zmieniono mechanizmu wykrywania budynków, projekcji ani położenia znaczników. Usunięto ciemne kafle, dodano 19 własnych wielokolorowych symboli i rozpoznawanie rodzaju po identyfikatorze budynku/sprzedawcy, ikonie lub nazwie. Nieznane typy otrzymują symbol stoiska, nie losowy zawód. Dokładne identyfikatory pochodzą z danych gry, więc ich pełna klasyfikacja wymaga testu na zapisie. W logu BepInEx pojawia się linia `City Shop Markers: sklep id=... | vendor=... | icon=... | character=... | label=... | symbol=...` raz na kombinację. Konfiguracja `PrzypisaniaIkon` pozwala przypisać dokładne ID do rodzaju, np. `rzeczywisty_id=fish;inny_id=medicine` (przykładowe ID zastąpić danymi z logu). Kategorie: fish, medicine, potion, bread, beer, anvil, shirt, gem, ring, chair, carrot, meat, book, wood, stone, market, flower, bag, scroll.
 
 Aktualizacja: zamknij grę, przenieś poprzedni folder `BepInEx/plugins/GK2.CityShopMarkers` poza katalogi BepInEx/plugins i patchers (np. do mody/_kopie_pluginow), następnie zainstaluj 0.1.2 menedżerem. Nie usuwaj configu ani zapisów. Menedżer nie nadpisuje istniejących DLL automatycznie. Zachowano poprawki kompilacji 0.1.1 i ścisłą bramkę SHA. Wersja 0.1.2 nie była kompilowana ani uruchamiana w Windows; potrzebny test wyglądu i nazw w grze.
+
+### 0.1.3 – dopracowanie symboli i diagnostyki
+
+Na podstawie logu i zrzutu mapy użytkownika z wersji 0.1.2 (11 aktywnych sklepów, bez błędów wykonania w dostarczonym logu):
+
+- Budowniczy: osobny symbol cegieł (`bricks`), browar: beczka (`barrel`), tawerna: dotychczasowy kufel (`beer`). Łącznie 21 własnych symboli.
+- Potwierdzone identyfikatory budynków (niezależnie od numerycznego sufiksu poziomu `_tN`) i sprzedawców mają pierwszeństwo przed heurystyką nazw. Ręczne `PrzypisaniaIkon` nadal mają najwyższy priorytet. Dla nieznanych typów pozostaje rozpoznawanie nazw i symbol neutralny.
+- Odczyt właściwości i pól odbywa się przez refleksję .NET z pamięcią podręczną metadanych. Zachowano pierwszeństwo właściwości, nie wyciszając ostrzeżeń Harmony globalnie. Usuwa to przyczynę ostrzeżeń `AccessTools.Property: Could not find property` przy prawidłowych polach.
+- Bez zmian w projekcji mapy, filtrowaniu odbudowanych budynków, położeniu, rozmiarze i tle ikon, bramce SHA oraz zapisie gry.
+
+Potwierdzone przypisania:
+
+| Budynek (bez poziomu) | Sprzedawca | Symbol |
+|---|---|---|
+| Pharmacy | t_b_apothecary | medicine |
+| Vegetable | t_b_vegetabler | carrot |
+| Builder | t_b_builder | bricks |
+| Shalman | t_b_shalman | beer |
+| Blacksmith | t_b_blacksmith | anvil |
+| Brewery | t_b_brewer | barrel |
+| Fish | t_b_fisher | fish |
+| Furniture | t_b_furniturer | chair |
+| Tailor | t_b_tailor | shirt |
+| Bakery | t_b_baker | bread |
+| Jeweler | t_b_jeweler | ring |
+
+Sprawdzono statycznie kompletność 11 przypisań, wymiary 21 wzorców i zachowanie kodu projekcji, skanowania oraz rysowania znaczników. Wersja 0.1.2 została potwierdzona w grze przez użytkownika; kompilacja i test działania 0.1.3 na Windows (w tym brak powtarzanych ostrzeżeń) nadal wymagane. Nie publikujemy logu użytkownika ani biblioteki gry. Aktualizacja: jak wyżej, z kopią dotychczasowego pluginu poza BepInEx; instaluj 0.1.3, pozostawiając konfigurację.

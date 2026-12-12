@@ -16,7 +16,7 @@ namespace GK2.CityShopMarkers
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pl.mapshops.gk2";
-        public const string Version = "0.1.2";
+        public const string Version = "0.1.3";
         private const string GameHash = "7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4";
         private static Plugin instance;
         private Harmony harmony;
@@ -46,7 +46,7 @@ namespace GK2.CityShopMarkers
         {
             enabledConfig = Config.Bind("Ogolne", "Wlaczony", true, "Pokazuj odbudowane sklepy na mapie.");
             markerSize = Config.Bind("Mapa", "RozmiarIkony", 16f, new ConfigDescription("Rozmiar ikony w jednostkach mapy (nowa opcja od 0.1.2).", new AcceptableValueRange<float>(10f, 40f)));
-            iconOverrides = Config.Bind("Mapa", "PrzypisaniaIkon", "", "Opcjonalnie: dokladny identyfikator budynku lub sprzedawcy=rodzaj;np. id=fish;id2=medicine. Rodzaje: fish, medicine, potion, bread, beer, anvil, shirt, gem, ring, chair, carrot, meat, book, wood, stone, market, flower, bag, scroll.");
+            iconOverrides = Config.Bind("Mapa", "PrzypisaniaIkon", "", "Opcjonalnie: dokladny identyfikator budynku lub sprzedawcy=rodzaj;np. id=fish;id2=medicine. Rodzaje: fish, medicine, potion, bread, beer, anvil, shirt, gem, ring, chair, carrot, meat, book, wood, stone, market, flower, bag, scroll, bricks, barrel.");
             tooltipConfig = Config.Bind("Mapa", "Podpowiedz", true, "Pokazuj nazwe i poziom sklepu pod kursorem.");
             try
             {
@@ -121,15 +121,53 @@ namespace GK2.CityShopMarkers
             if (instance != null) { instance.dirty = true; instance.retryAt = 0f; }
         }
 
+        // HarmonyX logs a warning when a property does not exist, even if a
+        // field of the same name is present. Resolve metadata quietly and cache
+        // it, without suppressing genuine Harmony or game errors globally.
+        private static readonly Dictionary<Type, Dictionary<string, MemberInfo>> ReadCache =
+            new Dictionary<Type, Dictionary<string, MemberInfo>>();
+
+        private static MemberInfo ResolveReadableMember(Type t, string name)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic |
+                BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            // Keep the original property-first precedence, including base types.
+            for (Type current = t; current != null; current = current.BaseType)
+            {
+                foreach (PropertyInfo p in current.GetProperties(flags))
+                    if (p.Name == name && p.GetIndexParameters().Length == 0 &&
+                        p.GetGetMethod(true) != null)
+                        return p;
+            }
+            for (Type current = t; current != null; current = current.BaseType)
+            {
+                FieldInfo f = current.GetField(name, flags);
+                if (f != null) return f;
+            }
+            return null;
+        }
+
         private static object Read(object target, string name)
         {
             if (target == null) return null;
             Type t = target as Type;
             object receiver = null;
             if (t == null) { t = target.GetType(); receiver = target; }
-            PropertyInfo p = AccessTools.Property(t, name);
+            Dictionary<string, MemberInfo> members;
+            if (!ReadCache.TryGetValue(t, out members))
+            {
+                members = new Dictionary<string, MemberInfo>(StringComparer.Ordinal);
+                ReadCache.Add(t, members);
+            }
+            MemberInfo member;
+            if (!members.TryGetValue(name, out member))
+            {
+                member = ResolveReadableMember(t, name);
+                members.Add(name, member);
+            }
+            PropertyInfo p = member as PropertyInfo;
             if (p != null) return p.GetValue(receiver, null);
-            FieldInfo f = AccessTools.Field(t, name);
+            FieldInfo f = member as FieldInfo;
             if (f != null) return f.GetValue(receiver);
             return null;
         }
@@ -270,8 +308,53 @@ namespace GK2.CityShopMarkers
             { "market", "...YYYYYY.../..YRWRWRWY../.YRWRWRWRWY./YRWRWRWRWRWY/.RWRWRWRWRW./..NN....NN../..NYYYYYYN../..NYYGGYYN../..NYYYYYYN../..NNNNNNNN.." },
             { "flower", ".....PP...../...PPWWPP.../..PWWYWWP.../..PWYYYWPP../...PPWPP..../....PPG...../......Gg..../..GGG.Gg..../...GGGGgGG../....GGGgG.../......gg...." },
             { "bag", "....YYYY..../....Yyy...../...YYYYYY.../..YNNNNNNY../.YNNYYNNNNY./.YNYYYYYNNY./.YNYYNNNNNY./.YNNYYNNNNY./.YNNNNNNNyY./..yyyyyyyy.." },
+            { "bricks", "....ORRRRo../....ORRRro../....orrrro../..ORRRR.ORRo/..ORRRr.ORro/..orrrr.orrro/ORRR.ORRRRo./ORRr.ORRRro./orrr.orrrro." },
+            { "barrel", "...NNNNNN.../..NYNNNNnN../.SSSSSSSSSs./.NYNYNNNnDn./NYNYNNNnDnDn/NYNYNNNnDnDn/SSSSSSSSSSss/NYNYNNNnDnDn/NYNYNNNnDnDn/.NYNYNNnDn../.SSSSSSSSs../..nnnnnnnn.." },
             { "scroll", "..NNNNNNNN../.NWWWWWWWWN./.NWWDDDDWWN./..WWWWWWWW../..WWDDDDWW../..WWWWWWWW../..WWDDDDWW../..WWWWWWWW../.NWWWWWWWWN./..NNNNNNNN.." },
         };
+
+        // Exact identities confirmed by the player's 0.1.2 diagnostic log.
+        // Tier suffixes (_t1, _t2, ...) do not change the type of the shop.
+        private static readonly Dictionary<string, string> KnownBuildingKinds =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "Pharmacy", "medicine" },
+            { "Vegetable", "carrot" },
+            { "Builder", "bricks" },
+            { "Shalman", "beer" },
+            { "Blacksmith", "anvil" },
+            { "Brewery", "barrel" },
+            { "Fish", "fish" },
+            { "Furniture", "chair" },
+            { "Tailor", "shirt" },
+            { "Bakery", "bread" },
+            { "Jeweler", "ring" },
+        };
+
+        private static readonly Dictionary<string, string> KnownVendorKinds =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "t_b_apothecary", "medicine" },
+            { "t_b_vegetabler", "carrot" },
+            { "t_b_builder", "bricks" },
+            { "t_b_shalman", "beer" },
+            { "t_b_blacksmith", "anvil" },
+            { "t_b_brewer", "barrel" },
+            { "t_b_fisher", "fish" },
+            { "t_b_furniturer", "chair" },
+            { "t_b_tailor", "shirt" },
+            { "t_b_baker", "bread" },
+            { "t_b_jeweler", "ring" },
+        };
+
+        private static string BuildingBaseId(string id)
+        {
+            int suffix = id.LastIndexOf("_t", StringComparison.OrdinalIgnoreCase);
+            if (suffix <= 0 || suffix + 2 == id.Length) return id;
+            for (int i = suffix + 2; i < id.Length; i++)
+                if (id[i] < '0' || id[i] > '9') return id;
+            return id.Substring(0, suffix);
+        }
 
         private static string Fold(string value)
         {
@@ -298,7 +381,10 @@ namespace GK2.CityShopMarkers
                     (String.Equals(exact,id,StringComparison.OrdinalIgnoreCase) || String.Equals(exact,vendor,StringComparison.OrdinalIgnoreCase)))
                     return kind;
             }
-            // Prefer a recognizable building/vendor identity over a character or translated name.
+            string known;
+            if (KnownBuildingKinds.TryGetValue(BuildingBaseId(id), out known)) return known;
+            if (KnownVendorKinds.TryGetValue(vendor, out known)) return known;
+            // Fallback for newly introduced or not yet observed shops.
             string kindFromId = MatchKind(Fold(id + " " + vendor));
             if (kindFromId != null) return kindFromId;
             string kindFromIcon = MatchKind(Fold(icon));
@@ -315,7 +401,9 @@ namespace GK2.CityShopMarkers
             if (Has(key,"jewel","jubiler","goldsmith","gold smith","silversmith","goldsmith","pierścion","pierscion","ring shop")) return "ring";
             if (Has(key,"gem","diamond","crystal","klejnot","diament")) return "gem";
             if (Has(key,"bread","bakery","baker","piek","chleb","pastry")) return "bread";
-            if (Has(key,"tavern","innkeeper","brew","beer","wine","pub","karcz","tawern","piwo","browar","alcohol","winia")) return "beer";
+            if (Has(key,"brewery","brewer","browar")) return "barrel";
+            if (Has(key,"builder","construction","budownicz","budowlan")) return "bricks";
+            if (Has(key,"tavern","innkeeper","shalman","beer","wine","pub","karcz","tawern","piwo","alcohol","winia")) return "beer";
             if (Has(key,"smith","forge","anvil","kowal","metalwork","armorer","armourer","weapon")) return "anvil";
             if (Has(key,"tailor","cloth","textile","weaver","seamstress","kraw","tkacz","tkanin","garment","odziez","leather","tanner","garbar")) return "shirt";
             if (Has(key,"furnitur","chair","carpenter","joiner","woodcarver","mebl","stolar","ciesla")) return "chair";
