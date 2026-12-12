@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 cd /d "%~dp0"
-echo GK2 City Shop Markers 0.1.1 - kompilacja lokalna
+echo GK2 City Shop Markers 0.1.2 - kompilacja lokalna
 rem Install from any subfolder of the game, e.g. mody\gk2_mapshops-main.
 rem Explicit directory argument (drag and drop) remains supported.
 if /i "%~1"=="/wybierz" goto manualinput

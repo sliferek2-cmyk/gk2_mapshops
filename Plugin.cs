@@ -16,13 +16,15 @@ namespace GK2.CityShopMarkers
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pl.mapshops.gk2";
-        public const string Version = "0.1.1";
+        public const string Version = "0.1.2";
         private const string GameHash = "7f8170ceee77ca3750aae1532a989f696742ecccb16491090dffb3f52099dfa4";
         private static Plugin instance;
         private Harmony harmony;
         private ConfigEntry<bool> enabledConfig;
         private ConfigEntry<float> markerSize;
         private ConfigEntry<bool> tooltipConfig;
+        private ConfigEntry<string> iconOverrides;
+        private readonly HashSet<string> reportedShops = new HashSet<string>();
         private Component activeMap;
         private RectTransform root, viewport;
         private readonly List<Marker> markers = new List<Marker>();
@@ -30,9 +32,9 @@ namespace GK2.CityShopMarkers
         private readonly List<Texture2D> textures = new List<Texture2D>();
         private bool dirty = true;
         private float retryAt;
-        private Type mainType, guiType, spritesType, localeType;
+        private Type mainType, guiType, localeType;
         private FieldInfo buildingField;
-        private MethodInfo getSprite, localize;
+        private MethodInfo localize;
 
         private sealed class Marker
         {
@@ -43,7 +45,8 @@ namespace GK2.CityShopMarkers
         private void Awake()
         {
             enabledConfig = Config.Bind("Ogolne", "Wlaczony", true, "Pokazuj odbudowane sklepy na mapie.");
-            markerSize = Config.Bind("Mapa", "Rozmiar", 28f, new ConfigDescription("Rozmiar ikony w jednostkach mapy.", new AcceptableValueRange<float>(12f, 64f)));
+            markerSize = Config.Bind("Mapa", "RozmiarIkony", 16f, new ConfigDescription("Rozmiar ikony w jednostkach mapy (nowa opcja od 0.1.2).", new AcceptableValueRange<float>(10f, 40f)));
+            iconOverrides = Config.Bind("Mapa", "PrzypisaniaIkon", "", "Opcjonalnie: dokladny identyfikator budynku lub sprzedawcy=rodzaj;np. id=fish;id2=medicine. Rodzaje: fish, medicine, potion, bread, beer, anvil, shirt, gem, ring, chair, carrot, meat, book, wood, stone, market, flower, bag, scroll.");
             tooltipConfig = Config.Bind("Mapa", "Podpowiedz", true, "Pokazuj nazwe i poziom sklepu pod kursorem.");
             try
             {
@@ -63,9 +66,7 @@ namespace GK2.CityShopMarkers
                 guiType = RequireType("GUIElements");
                 buildingField = AccessTools.Field(RequireType("WgoData"), "townBuildingWgoComponent");
                 if (buildingField == null) throw new MissingFieldException("WgoData.townBuildingWgoComponent");
-                spritesType = AccessTools.TypeByName("LazyBearTechnology.EasySpritesCollection");
                 localeType = AccessTools.TypeByName("LazyBearTechnology.LLBase");
-                if (spritesType != null) getSprite = AccessTools.Method(spritesType, "GetSprite", new Type[] { typeof(string), typeof(string) });
                 if (localeType != null) localize = AccessTools.Method(localeType, "L", new Type[] { typeof(string) });
                 instance = this;
                 harmony = new Harmony(Guid);
@@ -192,8 +193,11 @@ namespace GK2.CityShopMarkers
                         Vector2 point;
                         if (!Project((Vector3)pos, a, b, min.rotation.x, mapRect.sizeDelta, out point)) continue;
                         string label = Localize(id);
-                        string key = (id + " " + Str(def, "vendorId") + " " + Str(def, "iconId") + " " + Str(def, "characterId") + " " + label).ToLowerInvariant();
-                        Sprite sprite = ChooseSprite(key, Str(def, "iconId"));
+                        string vendor = Str(def, "vendorId"), icon = Str(def, "iconId"), character = Str(def, "characterId");
+                        string kind = ChooseKind(id, vendor, icon, character, label);
+                        Sprite sprite = Pixel(kind);
+                        string diagnostic = "id=" + id + " | vendor=" + vendor + " | icon=" + icon + " | character=" + character + " | label=" + label + " | symbol=" + kind;
+                        if (reportedShops.Add(diagnostic)) Logger.LogInfo("City Shop Markers: sklep " + diagnostic);
                         AddMarker(point, sprite, label + "  |  Poziom " + tier);
                         seen.Add(building);
                         count++;
@@ -244,56 +248,161 @@ namespace GK2.CityShopMarkers
             return false;
         }
 
-        private Sprite ChooseSprite(string key, string icon)
+        // 16x16, individually authored pixel art. Transparent outside the
+        // silhouette; one-pixel outline and shaded colors, never a square tile.
+        private static readonly Dictionary<string, string> IconPatterns = new Dictionary<string, string>
         {
-            if (Has(key, "fish", "ryb", "fisher")) return Pixel("fish", new string[] {
-                "............", "...........#", "....####..##", "..##########",
-                ".##.########", "############", ".###########", "..##########",
-                "....####..##", "...........#", "............", "............"
-            }, new Color32(112,201,235,255));
-            if (Has(key, "apothec", "apte", "pharma", "medicine", "medic", "chemist", "healer", "alchem", "potion"))
-                return Pixel("medicine", new string[] {
-                "....####....", "....####....", ".....##.....", "....####....",
-                "...######...", "..########..", "..###..###..", "..##....##..",
-                "..###..###..", "..########..", "...######...", "............"
-            }, new Color32(233,110,142,255));
-            // Use the same distinct building sprite as the original construction UI.
-            try
+            { "fish", "............./.........B.C./....CCC.BBCC./..CCCCCBBBBB./.CWKCCCCBBBB./WCCBCCCCBBB../.CCBBBBBBBBC./..BBBBBB.BBC./....BBB...B../......B......" },
+            { "medicine", "...YYYY.../...yyyy.../....SS..../....WW..../...WCCW.../..WCCCCW../..WWWWWW../..WWRRWW../..WRRRRW../..WWRRWW../..WWWWWW../...SSSS..." },
+            { "potion", "....YY..../....yy..../....CC..../....CB..../...WCCB.../..WCCCCB../.WCPPPPBB./.WPPPPPpB./.BPPPPppB./..BppppB../...BBBB..." },
+            { "bread", "......YYY..../...YYYYYYy.../.YWWYYoYYYYy./YWWYoYYYYYYYy/YWYoYYoYYyYyy/YYoYYoYYYYyyy/.YYYYYYyyyyo./..yyyyyyyy..." },
+            { "beer", "...WWW.WW../..WWWWWWWW./.WWWWWWWWW./.YYYYYYYYYY/.YWWYYyYyYY/.YWYYYyYy.Y/.YYYYYyYyYY/.YYYYYyYYYY/.yyyyyyy.../..yyyyy...." },
+            { "anvil", "......SS...../.....SWSS..../....SWSSSy.../....SSSyYYy../.....sYYyYY../......yYYy.../........y..../SSSSSSSSS..../.SSSSSSSSSSS./...sSSSSSs.../.....SSS...../...sSSSSSs.../..SSSSSSSS..." },
+            { "shirt", "...WW..WW.../..WWWSSWWW../.WCCWWWWCCW./WCCCWCCWCCCW/WCCCWCCWCCCW/.SS.WCCW.SS./....WCCW..../....WCCW..../....WCCW..../....SSSS...." },
+            { "gem", "...WCCCCC.../..WCCCCCCB../.WCCCBBCCCB./WCCWCCCBCCCB/.CCCBCBCCC.B/..CCCBCBCC../...CCBCCB.../....CBB.B..../.....BB....." },
+            { "ring", ".....P...../....WPP..../...WPPpP.../...PPppP.../....ppp..../....YYY..../..YYyyyYY../.YY.....YY./.Yy.....yY./.Yy.....yY./..YYyyyYY../...YYYYY..." },
+            { "chair", "..YYYYYY../..YNNNNY../..YNNNNY../..YYYYYY../..Y....Y../..Y....Y../.YYYYYYYY./.YNNNNNNY./.yyyyyyyy./..y....y../..y....y../..y....y.." },
+            { "carrot", "..........gg./.........gGG./.......GGgG../.......GgG.../.....OOGG..../....OYOoG..../...OYYOo...../..OYOoo....../.OYOo......../OYOo........./Ooo........../oo..........." },
+            { "meat", ".....WW...../...WWSSS..../..WRRRRRS.../.WRFRRRRRS../WRFRRRRRrRS./WRRRRRRRrrS./.RRRRRrrrS../..rrrrrS..../...SSSS...../.....SSW..../......WW...." },
+            { "book", "..rrrrrrrr./.rWWWWWWW.r/.rWNNWNNWr./.rWNWWNNWr./.rWWWWWWWr./.rWNNWNNWr./.rWWWWWWWr./.rWWWWWWWr./.rNNNNNNNr./..rrrrrrrr." },
+            { "wood", "..NNN..NNN../.NDDNN.NDDN./.NDNNN.NDNN./..NNN...NNN./..nnnYYYYnn./.nnNNNNNNNn./nnNNYYYYNNn./NNNNNNNNNnn./.nnnNNNNnn../..nnnnnnn..." },
+            { "stone", "......SS...../....SSWSS..../...SWSSSSs.../..SSSSSSSss../.SSSSSSSsss../.SWSSSSssss../..ssssssss.../....ssss....." },
+            { "market", "...YYYYYY.../..YRWRWRWY../.YRWRWRWRWY./YRWRWRWRWRWY/.RWRWRWRWRW./..NN....NN../..NYYYYYYN../..NYYGGYYN../..NYYYYYYN../..NNNNNNNN.." },
+            { "flower", ".....PP...../...PPWWPP.../..PWWYWWP.../..PWYYYWPP../...PPWPP..../....PPG...../......Gg..../..GGG.Gg..../...GGGGgGG../....GGGgG.../......gg...." },
+            { "bag", "....YYYY..../....Yyy...../...YYYYYY.../..YNNNNNNY../.YNNYYNNNNY./.YNYYYYYNNY./.YNYYNNNNNY./.YNNYYNNNNY./.YNNNNNNNyY./..yyyyyyyy.." },
+            { "scroll", "..NNNNNNNN../.NWWWWWWWWN./.NWWDDDDWWN./..WWWWWWWW../..WWDDDDWW../..WWWWWWWW../..WWDDDDWW../..WWWWWWWW../.NWWWWWWWWN./..NNNNNNNN.." },
+        };
+
+        private static string Fold(string value)
+        {
+            string normalized = (value ?? "").ToLowerInvariant().Replace('ł','l').Normalize(System.Text.NormalizationForm.FormD);
+            var result = new System.Text.StringBuilder(normalized.Length);
+            foreach (char c in normalized)
             {
-                if (getSprite != null && !String.IsNullOrEmpty(icon))
-                {
-                    object collection = Read(spritesType, "Instance");
-                    if (collection != null)
-                    {
-                        var sprite = getSprite.Invoke(collection, new object[] { icon, "i_b_goc_tent" }) as Sprite;
-                        if (sprite != null) return sprite;
-                    }
-                }
+                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark) continue;
+                result.Append(c == '_' || c == '-' ? ' ' : c);
             }
-            catch { }
-            return Pixel("shop", new string[] {
-                "............", "..########..", ".##########.", "############",
-                ".##.##.##.#.", ".##########.", "..##....##..", "..##.##.##..",
-                "..##.##.##..", "..########..", "............", "............"
-            }, new Color32(255,199,108,255));
+            return result.ToString();
         }
 
-        private Sprite Pixel(string key, string[] pattern, Color32 color)
+        private string ChooseKind(string id, string vendor, string icon, string character, string label)
+        {
+            // Optional exact building/vendor id overrides for data-only shops.
+            foreach (string entry in iconOverrides.Value.Split(';'))
+            {
+                string[] pair = entry.Split(new char[] { '=' }, 2);
+                if (pair.Length != 2) continue;
+                string exact = pair[0].Trim();
+                string kind = pair[1].Trim().ToLowerInvariant();
+                if (exact.Length > 0 && IconPatterns.ContainsKey(kind) &&
+                    (String.Equals(exact,id,StringComparison.OrdinalIgnoreCase) || String.Equals(exact,vendor,StringComparison.OrdinalIgnoreCase)))
+                    return kind;
+            }
+            // Prefer a recognizable building/vendor identity over a character or translated name.
+            string kindFromId = MatchKind(Fold(id + " " + vendor));
+            if (kindFromId != null) return kindFromId;
+            string kindFromIcon = MatchKind(Fold(icon));
+            if (kindFromIcon != null) return kindFromIcon;
+            string kindFromLabel = MatchKind(Fold(label + " " + character));
+            return kindFromLabel ?? "market";
+        }
+
+        private static string MatchKind(string key)
+        {
+            if (Has(key,"fish","ryb","fisher")) return "fish";
+            if (Has(key,"apothec","apte","pharma","medicine","medic","chemist","healer","doctor","lekar","zielarz")) return "medicine";
+            if (Has(key,"alchem","potion","elixir","mikstur")) return "potion";
+            if (Has(key,"jewel","jubiler","goldsmith","gold smith","silversmith","goldsmith","pierścion","pierscion","ring shop")) return "ring";
+            if (Has(key,"gem","diamond","crystal","klejnot","diament")) return "gem";
+            if (Has(key,"bread","bakery","baker","piek","chleb","pastry")) return "bread";
+            if (Has(key,"tavern","innkeeper","brew","beer","wine","pub","karcz","tawern","piwo","browar","alcohol","winia")) return "beer";
+            if (Has(key,"smith","forge","anvil","kowal","metalwork","armorer","armourer","weapon")) return "anvil";
+            if (Has(key,"tailor","cloth","textile","weaver","seamstress","kraw","tkacz","tkanin","garment","odziez","leather","tanner","garbar")) return "shirt";
+            if (Has(key,"furnitur","chair","carpenter","joiner","woodcarver","mebl","stolar","ciesla")) return "chair";
+            if (Has(key,"vegetab","grocer","fruit","garden","carrot","warzy","owoc","ogrod","farmer")) return "carrot";
+            if (Has(key,"butcher","meat","rzezn","mies","wedlin")) return "meat";
+            if (Has(key,"book","paper","library","scribe","ksieg","papier","bibliot","skryb")) return "book";
+            if (Has(key,"wood","lumber","timber","sawmill","plank","drew","tartak","deski")) return "wood";
+            if (Has(key,"stone","mason","brick","quarry","kamien","cegl","murars")) return "stone";
+            if (Has(key,"florist","flower","kwiat")) return "flower";
+            if (Has(key,"bag","sack","torb","plecak")) return "bag";
+            if (Has(key,"scroll","parchment","zw oj","zwoj","pergamin")) return "scroll";
+            return null;
+        }
+
+        private static Color32 Palette(char code)
+        {
+            uint rgb;
+            switch (code)
+            {
+                case 'W': rgb=0xFFF2D3; break;
+                case 'w': rgb=0xD6CEBD; break;
+                case 'C': rgb=0x83DDF1; break;
+                case 'B': rgb=0x3299D0; break;
+                case 'b': rgb=0x255B94; break;
+                case 'G': rgb=0x8DCF48; break;
+                case 'g': rgb=0x467A2B; break;
+                case 'Y': rgb=0xFFD05E; break;
+                case 'y': rgb=0xA86B26; break;
+                case 'O': rgb=0xF99B3D; break;
+                case 'o': rgb=0xBF5B27; break;
+                case 'R': rgb=0xE94A47; break;
+                case 'r': rgb=0x99373C; break;
+                case 'P': rgb=0xCF79F0; break;
+                case 'p': rgb=0x813C9D; break;
+                case 'S': rgb=0xB9CDD7; break;
+                case 's': rgb=0x647783; break;
+                case 'N': rgb=0xDAAB67; break;
+                case 'n': rgb=0x9E6338; break;
+                case 'D': rgb=0x704628; break;
+                case 'K': rgb=0x251D1C; break;
+                case 'F': rgb=0xF89E9A; break;
+                default: return new Color32(0,0,0,0);
+            }
+            return new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255);
+        }
+
+        private Sprite Pixel(string kind)
         {
             Sprite sprite;
-            if (generated.TryGetValue(key, out sprite)) return sprite;
-            int w = pattern[0].Length, h = pattern.Length;
-            var tex = new Texture2D(w,h,TextureFormat.RGBA32,false);
-            tex.filterMode = FilterMode.Point;
-            tex.wrapMode = TextureWrapMode.Clamp;
-            var pixels = new Color32[w*h];
-            for (int y=0;y<h;y++)
-                for(int x=0;x<w;x++)
-                    if(pattern[h-y-1][x]=='#') pixels[y*w+x]=color;
+            if (generated.TryGetValue(kind,out sprite)) return sprite;
+            string[] rows = IconPatterns[kind].Split('/');
+            const int size=16;
+            int width=0;
+            foreach(string row in rows) width=Math.Max(width,row.Length);
+            int x0=(size-width)/2, y0=(size-rows.Length)/2;
+            var fill = new Color32[size*size];
+            var pixels = new Color32[size*size];
+            for(int y=0;y<rows.Length;y++)
+                for(int x=0;x<rows[y].Length;x++)
+                    fill[(size-1-y-y0)*size+x+x0]=Palette(rows[y][x]);
+            // Outline only touches the colored silhouette. All other pixels
+            // remain alpha zero, including the corners of the sprite.
+            for(int y=0;y<size;y++)
+                for(int x=0;x<size;x++)
+                {
+                    if(fill[y*size+x].a!=0)
+                    {
+                        pixels[y*size+x]=fill[y*size+x];
+                        continue;
+                    }
+                    bool edge=false;
+                    for(int dy=-1;dy<=1;dy++)
+                        for(int dx=-1;dx<=1;dx++)
+                        {
+                            int xx=x+dx, yy=y+dy;
+                            if(xx>=0 && xx<size && yy>=0 && yy<size && fill[yy*size+xx].a!=0)
+                                edge=true;
+                        }
+                    if(edge) pixels[y*size+x]=new Color32(49,33,28,255);
+                }
+            var tex = new Texture2D(size,size,TextureFormat.RGBA32,false);
+            tex.filterMode=FilterMode.Point;
+            tex.wrapMode=TextureWrapMode.Clamp;
             tex.SetPixels32(pixels);
-            tex.Apply(false, true);
-            sprite = Sprite.Create(tex,new Rect(0,0,w,h),new Vector2(0.5f,0.5f),100f);
-            generated.Add(key,sprite);
+            tex.Apply(false,true);
+            sprite=Sprite.Create(tex,new Rect(0,0,size,size),new Vector2(0.5f,0.5f),100f);
+            generated.Add(kind,sprite);
             textures.Add(tex);
             return sprite;
         }
@@ -314,11 +423,8 @@ namespace GK2.CityShopMarkers
         {
             float s = markerSize.Value;
             RectTransform rect = NewRect("Shop: " + label, root, point, new Vector2(s,s));
-            var back = rect.gameObject.AddComponent<Image>();
-            back.color = new Color(0.13f,0.09f,0.07f,0.88f);
-            back.raycastTarget = false;
-            RectTransform art = NewRect("Icon",rect,Vector2.zero,new Vector2(s-4f,s-4f));
-            var image = art.gameObject.AddComponent<Image>();
+            var image = rect.gameObject.AddComponent<Image>();
+            image.color = Color.white;
             image.sprite = sprite;
             image.preserveAspect = true;
             image.raycastTarget = false;
